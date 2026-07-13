@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Muay Thai Round Timer</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%;
+    background: #ffffff;
+    font-family: 'Courier New', Courier, monospace;
+    overflow: hidden;
+  }
+  body {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    padding: 20px;
+  }
+
+  .clock {
+    font-size: min(24vw, 260px);
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    line-height: 1;
+    color: #d81f16;
+    font-variant-numeric: tabular-nums;
+    transition: color 0.3s;
+  }
+  .clock.rest { color: #1a9e46; }
+  .clock.done { color: #c99000; }
+
+  .brand {
+    font-size: min(3vw, 22px);
+    letter-spacing: 0.3em;
+    color: #aaa;
+    margin-top: 6px;
+    text-transform: uppercase;
+  }
+
+  .status-row {
+    display: flex;
+    gap: min(6vw, 60px);
+    align-items: baseline;
+    margin-top: 18px;
+    font-size: min(4.5vw, 42px);
+    color: #777;
+    letter-spacing: 0.05em;
+  }
+  .status-row .phase { text-transform: uppercase; font-weight: 700; color: #999; }
+  .status-row .phase.work { color: #d81f16; }
+  .status-row .phase.rest { color: #1a9e46; }
+  .status-row .phase.done { color: #c99000; }
+
+  #ui {
+    margin-top: 40px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 16px;
+    transition: opacity 0.4s;
+    width: 100%;
+    max-width: 640px;
+  }
+  #ui.hidden { opacity: 0; pointer-events: none; }
+
+  .stages { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+  .stage-btn {
+    background: #f4f4f4;
+    border: 1px solid #ddd;
+    color: #444;
+    padding: 10px 20px;
+    border-radius: 24px;
+    font-size: 16px;
+    font-family: inherit;
+    letter-spacing: 0.05em;
+    cursor: pointer;
+  }
+  .stage-btn.active {
+    background: #d81f16;
+    color: #fff;
+    border-color: #d81f16;
+    font-weight: 700;
+  }
+  .stage-desc { color: #999; font-size: 14px; text-align: center; }
+
+  .controls { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
+  .btn {
+    padding: 14px 28px;
+    border-radius: 8px;
+    border: 1px solid #ddd;
+    font-size: 16px;
+    font-family: inherit;
+    letter-spacing: 0.05em;
+    cursor: pointer;
+    background: #f4f4f4;
+    color: #333;
+  }
+  .btn-start { background: #d81f16; color: #fff; font-weight: 700; border-color: #d81f16; }
+  .btn:disabled { opacity: 0.4; }
+
+  .options {
+    display: flex;
+    gap: 20px;
+    align-items: center;
+    font-size: 14px;
+    color: #777;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .options label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+  .options input { width: 16px; height: 16px; }
+  .test-btn {
+    background: none;
+    border: 1px solid #ddd;
+    border-radius: 6px;
+    padding: 6px 12px;
+    font-family: inherit;
+    font-size: 13px;
+    color: #555;
+    cursor: pointer;
+  }
+  #soundStatus { font-size: 13px; color: #999; min-height: 18px; }
+
+  #tapHint {
+    position: fixed;
+    bottom: 16px;
+    color: #ccc;
+    font-size: 12px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+  }
+</style>
+</head>
+<body>
+
+<div class="clock" id="clockDisplay">02:00</div>
+<div class="brand">Muay Thai</div>
+<div class="status-row">
+  <span class="phase" id="phaseLabel">Ready</span>
+  <span id="roundInfo">Round 1 / 4</span>
+</div>
+
+<div id="ui">
+  <div class="stages" id="stages"></div>
+  <div class="stage-desc" id="stageDesc"></div>
+  <div class="controls">
+    <button class="btn btn-start" id="startBtn">Start</button>
+    <button class="btn" id="pauseBtn" disabled>Pause</button>
+    <button class="btn" id="resetBtn">Reset</button>
+  </div>
+  <div class="options">
+    <label><input type="checkbox" id="tickToggle" checked> Tick last 10 sec</label>
+    <label><input type="checkbox" id="tickAllToggle"> Tick every second</label>
+    <button class="test-btn" id="testBtn">Test sound</button>
+  </div>
+  <div id="soundStatus"></div>
+</div>
+
+<div id="tapHint">Tap screen to show / hide controls</div>
+
+<script>
+const STAGES = [
+  { name: "Beginner",     work: 120, rest: 60, rounds: 4,
+    desc: "2 min work / 1 min rest x 4 rounds - build the habit" },
+  { name: "Intermediate", work: 180, rest: 60, rounds: 5,
+    desc: "3 min work / 1 min rest x 5 rounds - standard fight pace" },
+  { name: "Advanced",     work: 180, rest: 45, rounds: 8,
+    desc: "3 min work / 45 sec rest x 8 rounds - fight camp conditioning" },
+];
+
+let stageIndex = 0;
+
+const stagesEl = document.getElementById('stages');
+const stageDescEl = document.getElementById('stageDesc');
+const clockDisplay = document.getElementById('clockDisplay');
+const phaseLabel = document.getElementById('phaseLabel');
+const roundInfo = document.getElementById('roundInfo');
+const startBtn = document.getElementById('startBtn');
+const pauseBtn = document.getElementById('pauseBtn');
+const resetBtn = document.getElementById('resetBtn');
+const testBtn = document.getElementById('testBtn');
+const tickToggle = document.getElementById('tickToggle');
+const tickAllToggle = document.getElementById('tickAllToggle');
+const soundStatus = document.getElementById('soundStatus');
+const uiEl = document.getElementById('ui');
+
+STAGES.forEach((s, i) => {
+  const btn = document.createElement('button');
+  btn.className = 'stage-btn' + (i === 0 ? ' active' : '');
+  btn.textContent = s.name;
+  btn.onclick = (e) => {
+    e.stopPropagation();
+    stageIndex = i;
+    document.querySelectorAll('.stage-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    resetTimer();
+  };
+  stagesEl.appendChild(btn);
+});
+
+// ---------- Audio ----------
+let audioCtx = null;
+
+function ensureAudio() {
+  if (!audioCtx) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) {
+      soundStatus.textContent = 'Web Audio not supported in this browser.';
+      return null;
+    }
+    audioCtx = new AC();
+  }
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+  return audioCtx;
+}
+
+function tone(freq, duration, volume = 0.3, type = 'sine') {
+  const ctx = ensureAudio();
+  if (!ctx) return;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = type;
+  osc.frequency.value = freq;
+  gain.gain.setValueAtTime(volume, ctx.currentTime);
+  gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + duration);
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start();
+  osc.stop(ctx.currentTime + duration);
+}
+
+function playStartBell() { tone(880, 0.15); setTimeout(() => tone(880, 0.25), 180); }
+function playEndBell()   { tone(440, 0.4);  setTimeout(() => tone(440, 0.55), 260); }
+function playTick()      { tone(1000, 0.05, 0.25, 'square'); }
+function playFinalBell() { tone(600, 0.5); setTimeout(() => tone(500, 0.5), 300); setTimeout(() => tone(400, 0.9), 600); }
+
+function reportSoundStatus() {
+  if (!audioCtx) { soundStatus.textContent = 'Audio not started yet.'; return; }
+  soundStatus.textContent = 'Audio context: ' + audioCtx.state +
+    (audioCtx.state === 'running' ? ' - sound is active' : ' - tap Start or Test sound');
+}
+
+testBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  ensureAudio();
+  playStartBell();
+  setTimeout(playTick, 700);
+  setTimeout(playTick, 950);
+  setTimeout(playEndBell, 1300);
+  setTimeout(reportSoundStatus, 100);
+});
+
+// ---------- Timer ----------
+let phase = 'idle';
+let secondsLeft = 0;
+let currentRound = 1;
+let running = false;
+let intervalId = null;
+const TICK_WINDOW = 10;
+
+function fmt(s) {
+  const m = Math.floor(s / 60);
+  const sec = s % 60;
+  return String(m).padStart(2, '0') + ':' + String(sec).padStart(2, '0');
+}
+
+function updateDisplay() {
+  const stage = STAGES[stageIndex];
+  clockDisplay.textContent = fmt(secondsLeft);
+  roundInfo.textContent = phase === 'done' ? 'Complete' : 'Round ' + currentRound + ' / ' + stage.rounds;
+  clockDisplay.classList.remove('rest', 'done');
+  phaseLabel.classList.remove('work', 'rest', 'done');
+  if (phase === 'work') {
+    phaseLabel.textContent = 'Work';
+    phaseLabel.classList.add('work');
+  } else if (phase === 'rest') {
+    clockDisplay.classList.add('rest');
+    phaseLabel.textContent = 'Rest';
+    phaseLabel.classList.add('rest');
+  } else if (phase === 'done') {
+    clockDisplay.classList.add('done');
+    phaseLabel.textContent = 'Done';
+    phaseLabel.classList.add('done');
+  } else {
+    phaseLabel.textContent = 'Ready';
+  }
+  stageDescEl.textContent = stage.desc;
+}
+
+function resetTimer() {
+  clearInterval(intervalId);
+  running = false;
+  phase = 'idle';
+  currentRound = 1;
+  secondsLeft = STAGES[stageIndex].work;
+  startBtn.disabled = false;
+  startBtn.textContent = 'Start';
+  pauseBtn.disabled = true;
+  pauseBtn.textContent = 'Pause';
+  updateDisplay();
+}
+
+function tick() {
+  secondsLeft--;
+
+  if (secondsLeft > 0 && (phase === 'work' || phase === 'rest')) {
+    if (tickAllToggle.checked) {
+      playTick();
+    } else if (tickToggle.checked && secondsLeft <= TICK_WINDOW) {
+      playTick();
+    }
+  }
+
+  if (secondsLeft <= 0) {
+    advancePhase();
+  } else {
+    updateDisplay();
+  }
+}
+
+function advancePhase() {
+  const stage = STAGES[stageIndex];
+  if (phase === 'work') {
+    if (currentRound >= stage.rounds) {
+      playFinalBell();
+      finish();
+      return;
+    }
+    phase = 'rest';
+    secondsLeft = stage.rest;
+    playEndBell();
+    updateDisplay();
+  } else if (phase === 'rest') {
+    currentRound++;
+    phase = 'work';
+    secondsLeft = stage.work;
+    playStartBell();
+    updateDisplay();
+  }
+}
+
+function finish() {
+  clearInterval(intervalId);
+  running = false;
+  phase = 'done';
+  secondsLeft = 0;
+  startBtn.disabled = false;
+  startBtn.textContent = 'Restart';
+  pauseBtn.disabled = true;
+  updateDisplay();
+}
+
+function startTimer() {
+  ensureAudio();
+  reportSoundStatus();
+  const stage = STAGES[stageIndex];
+  if (phase === 'idle' || phase === 'done') {
+    currentRound = 1;
+    phase = 'work';
+    secondsLeft = stage.work;
+    playStartBell();
+  }
+  running = true;
+  startBtn.disabled = true;
+  pauseBtn.disabled = false;
+  pauseBtn.textContent = 'Pause';
+  clearInterval(intervalId);
+  intervalId = setInterval(tick, 1000);
+  updateDisplay();
+}
+
+function pauseTimer() {
+  if (running) {
+    clearInterval(intervalId);
+    running = false;
+    pauseBtn.textContent = 'Resume';
+    startBtn.disabled = true;
+  } else {
+    running = true;
+    clearInterval(intervalId);
+    intervalId = setInterval(tick, 1000);
+    pauseBtn.textContent = 'Pause';
+  }
+  updateDisplay();
+}
+
+startBtn.addEventListener('click', (e) => { e.stopPropagation(); startTimer(); });
+pauseBtn.addEventListener('click', (e) => { e.stopPropagation(); pauseTimer(); });
+resetBtn.addEventListener('click', (e) => { e.stopPropagation(); resetTimer(); });
+[tickToggle, tickAllToggle, document.querySelector('.options')].forEach(el => {
+  if (el) el.addEventListener('click', (e) => e.stopPropagation());
+});
+
+document.body.addEventListener('click', () => {
+  uiEl.classList.toggle('hidden');
+});
+
+resetTimer();
+</script>
+
+</body>
+</html>
